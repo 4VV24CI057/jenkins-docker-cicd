@@ -1,31 +1,82 @@
+
 pipeline {
     agent any
+
     environment {
         IMAGE_NAME = 'devops-web'
-        CONTAINER_NAME = 'devops-web'
+        DOCKER_USER = 'harshi0620'
     }
+
     stages {
         stage('Checkout') {
-            steps { checkout scm }
-        }
-        stage('Build Docker Image') {
-            steps { sh 'docker build -t ${IMAGE_NAME}:${BUILD_NUMBER} .' }
-        }
-        stage('Run Container') {
             steps {
-                sh 'docker rm -f ${CONTAINER_NAME} || true'
-                sh 'docker run -d --name ${CONTAINER_NAME} -p 8081:80 ${IMAGE_NAME}:${BUILD_NUMBER}'
+                checkout scm
             }
         }
-        stage('Verify') {
+
+        stage('Build Docker Image') {
             steps {
-                sh 'docker image ls ${IMAGE_NAME}'
-                sh 'docker ps --filter name=${CONTAINER_NAME}'
-                sh 'docker logs ${CONTAINER_NAME}'
+                sh '''
+                    docker build -t ${IMAGE_NAME}:${BUILD_NUMBER} .
+                '''
+            }
+        }
+
+        stage('Push to Docker Hub') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub',
+                    usernameVariable: 'DH_USER',
+                    passwordVariable: 'DH_PASS'
+                )]) {
+                    sh '''
+                        echo "$DH_PASS" | docker login \
+                        -u "$DH_USER" --password-stdin
+
+                        docker tag ${IMAGE_NAME}:${BUILD_NUMBER} \
+                        ${DOCKER_USER}/${IMAGE_NAME}:${BUILD_NUMBER}
+
+                        docker tag ${IMAGE_NAME}:${BUILD_NUMBER} \
+                        ${DOCKER_USER}/${IMAGE_NAME}:latest
+
+                        docker push ${DOCKER_USER}/${IMAGE_NAME}:${BUILD_NUMBER}
+                        docker push ${DOCKER_USER}/${IMAGE_NAME}:latest
+
+                        docker logout
+                    '''
+                }
+            }
+        }
+
+        stage('Run Container') {
+            steps {
+                sh '''
+                    docker rm -f devops-web-container || true
+
+                    docker run -d \
+                    --name devops-web-container \
+                    -p 8081:80 \
+                    ${DOCKER_USER}/${IMAGE_NAME}:latest
+                '''
+            }
+        }
+
+        stage('Verify Deployment') {
+            steps {
+                sh '''
+                    docker ps
+                    docker images
+                '''
             }
         }
     }
+
     post {
-        always { echo 'Check the application at http://localhost:8081 on the Mac.' }
+        success {
+            echo 'Docker image pushed and application deployed successfully!'
+        }
+        failure {
+            echo 'Pipeline failed. Check the console output.'
+        }
     }
 }
